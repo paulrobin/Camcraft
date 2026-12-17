@@ -59,6 +59,21 @@ fn page_up(h: &Harness<'static, ShellUi>) -> bool {
     h.query_by_label(TITLE).is_some()
 }
 
+fn ribbon_up(h: &Harness<'static, ShellUi>, folded: bool) {
+    h.get_by_role_and_label(Role::Tab, "Setup");
+    h.get_by_role_and_label(Role::Button, if folded { "Open" } else { "Fold" });
+    assert_eq!(h.query_by_role_and_label(Role::Button, "Tools").is_some(), !folded, "Tools is in the ribbon body");
+}
+
+fn ribbon_hidden(h: &Harness<'static, ShellUi>) {
+    assert!(h.query_by_role_and_label(Role::Tab, "Setup").is_none(), "Home hides the ribbon tabs");
+    for label in ["Tools", "Fold", "Open"] {
+        assert!(h.query_by_role_and_label(Role::Button, label).is_none(), "Home hides ribbon {label}");
+    }
+    h.get_by_role_and_label(Role::Button, HOME);
+    h.get_by_role_and_label(Role::Button, panes::FILE_MENU);
+}
+
 #[test]
 fn the_home_button_is_in_the_top_band_left_of_donate() {
     let mut h = shell_harness();
@@ -79,8 +94,10 @@ fn the_home_button_is_in_the_top_band_left_of_donate() {
 fn home_shows_the_recent_projects_in_place_of_the_dock_and_back_returns() {
     let (mut h, _) = with_recent("show");
     assert!(h.query_by_role_and_label(Role::Pane, "Properties").is_some(), "the dock is up");
+    ribbon_up(&h, false);
     press_home(&mut h);
     assert!(page_up(&h), "the page is up");
+    ribbon_hidden(&h);
     assert!(h.query_by_role_and_label(Role::Pane, "Properties").is_none(), "the page stands in for the dock");
     let rows: Vec<String> = ["gone.camproj", "a.camproj"]
         .iter()
@@ -96,10 +113,12 @@ fn home_shows_the_recent_projects_in_place_of_the_dock_and_back_returns() {
     h.get_by_label_contains(BACK).click();
     h.run_steps(2);
     assert!(!page_up(&h), "Back closes the page");
+    ribbon_up(&h, false);
     assert!(h.query_by_role_and_label(Role::Pane, "Properties").is_some(), "the dock is back");
     press_home(&mut h);
     press_home(&mut h);
     assert!(page_up(&h), "Home always opens the Start page");
+    ribbon_hidden(&h);
 }
 
 #[test]
@@ -110,12 +129,14 @@ fn a_project_click_opens_it_through_open_and_closes_the_page() {
     h.run_steps(2);
     assert!(!h.state().state.history.is_dirty(), "a clean new document");
     press_home(&mut h);
+    ribbon_hidden(&h);
     h.get_by_label("a.camproj").click();
     h.run_steps(3);
     let st = &h.state().state;
     assert_eq!(st.project_path.as_deref(), Some(a.as_path()), "status: {}", st.status);
     assert!(model::find_by_name(&st.world, "Block").is_some(), "the saved document came back");
     assert!(!page_up(&h), "the changed document closes the page");
+    ribbon_up(&h, false);
 }
 
 #[test]
@@ -165,9 +186,54 @@ fn the_page_shows_at_a_start_with_no_file_only() {
     home::at_start(&mut st, &[]);
     assert!(home::is_open(&mut st), "no file: the page is up");
     let mut h = shell_harness();
+    h.run();
+    ribbon_up(&h, false);
     home::at_start(&mut h.state_mut().state, &[]);
     h.run_steps(4);
     assert!(page_up(&h), "still frames keep the start page up");
+    ribbon_hidden(&h);
+}
+
+#[test]
+fn home_hides_ribbon_transients_without_changing_the_saved_fold() {
+    let mut start_top: Option<f32> = None;
+    for folded in [false, true] {
+        let mut h = shell_harness();
+        h.state_mut().state.ribbon_view.folded = folded;
+        h.run();
+        ribbon_up(&h, folded);
+        {
+            let st = &mut h.state_mut().state;
+            st.ribbon_view.mode_open = true;
+            st.ribbon_view.tabs_open = true;
+            st.ribbon_view.open_search();
+            st.ribbon_view.search = "tool".into();
+            st.ribbon_view.search_sel = 2;
+            st.ribbon_more = Some(camcraft_app::operation::Section::Mill2D);
+            st.ribbon_view_open = true;
+            st.ribbon_theme_open = true;
+        }
+        h.get_by_role_and_label(Role::Button, HOME).click();
+        h.step();
+        ribbon_hidden(&h);
+        let top = h.get_by_role_and_label(Role::Button, NEW).rect().top();
+        if let Some(expected) = start_top {
+            assert!((top - expected).abs() < 0.1, "Home takes the same space regardless of the saved fold");
+        } else {
+            start_top = Some(top);
+        }
+        let st = &h.state().state;
+        assert_eq!(st.ribbon_view.folded, folded, "Home leaves the saved fold alone");
+        assert!(!st.ribbon_view.mode_open && !st.ribbon_view.tabs_open, "Home closes the tab and mode doors");
+        assert!(!st.ribbon_view.search_open && !st.ribbon_view.search_focus, "Home closes search");
+        assert!(st.ribbon_view.search.is_empty() && st.ribbon_view.search_sel == 0, "Home clears the search state");
+        assert!(st.ribbon_more.is_none() && !st.ribbon_view_open && !st.ribbon_theme_open, "Home closes ribbon doors");
+        h.key_press(egui::Key::Escape);
+        h.run_steps(3);
+        assert!(!page_up(&h), "Escape closes Home");
+        ribbon_up(&h, folded);
+        assert_eq!(h.state().state.ribbon_view.folded, folded, "the ribbon keeps its saved fold after Back");
+    }
 }
 
 /// The list keeps canonical paths; on Windows they carry the verbatim
@@ -216,9 +282,11 @@ fn escape_closes_the_start_page_like_back() {
     let (mut h, _) = with_recent("esc");
     press_home(&mut h);
     assert!(page_up(&h), "the page is up");
+    ribbon_hidden(&h);
     h.key_press(egui::Key::Escape);
     h.run_steps(3);
     assert!(!page_up(&h), "Escape closes the page");
+    ribbon_up(&h, false);
     assert!(h.query_by_role_and_label(Role::Pane, "Properties").is_some(), "the dock is back");
 }
 

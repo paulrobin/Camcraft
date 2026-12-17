@@ -75,6 +75,20 @@ pub(in crate::egui_app) fn card_rect(panel: Rect) -> Rect {
     )
 }
 
+/// The one ribbon's temporary IDs must also be reachable while its panel is
+/// absent (#7391). Egui's data is per context, so separate shells stay separate.
+fn ribbon_base() -> egui::Id {
+    egui::Id::NULL.with("camcraft/ribbon")
+}
+
+/// Drop transient ribbon UI when Home hides it, not the saved fold preference.
+pub fn dismiss_ribbon(ui: &Ui, state: &mut State) {
+    super::mode_tabs::close_doors(state);
+    state.ribbon_view.mode_open = false;
+    state.ribbon_view.close_search();
+    set_open_fixed(ui, ribbon_base(), None);
+}
+
 /// The ribbon: the ground of the panel, then one card with the shadow,
 /// the corner radius and the rim of the Browser and Properties cards
 /// (`workspace::cards`). In the card, the tab row and the active tab's
@@ -96,7 +110,7 @@ pub fn ribbon(
         p.add(egui::Shape::Rect(card_shadow(pal).as_shape(rect, r)));
         p.rect(rect, r, pal.ink, egui::Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
     }
-    let base = ui.scope_id().with("ribbon");
+    let base = ribbon_base();
     let machine = camcraft_app::part_in_spindle::work_kind(&state.world, None);
     // Opening an operation selects the tab of its family (view state); a
     // door that is open stands on its own tab.

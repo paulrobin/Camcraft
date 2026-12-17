@@ -120,13 +120,20 @@ pub(crate) fn shell_layout(
         .show(ui, |ui| panes::app_bar(ui, &mut *state, &pal, icons));
     // #5889: one window height decides the panel and the labels.
     let window_h = ui.max_rect().height();
-    egui::Panel::top("ribbon")
-        .frame(egui::Frame::NONE)
-        .exact_size(panes::ribbon_panel_h_for(&pal, window_h, state.ribbon_view.folded))
-        .show(ui, |ui| {
-            let _s = crate::frame_cost::span("ui/ribbon");
-            panes::ribbon(ui, &mut *state, &pal, icons, panes::ribbon_labels(window_h));
-        });
+    // #7391: read Home after the bar (its click applies this frame). The
+    // Start page takes the ribbon's space, without changing the saved fold.
+    let home_open = super::home::is_open(state);
+    if home_open {
+        panes::dismiss_ribbon(ui, state);
+    } else {
+        egui::Panel::top("ribbon")
+            .frame(egui::Frame::NONE)
+            .exact_size(panes::ribbon_panel_h_for(&pal, window_h, state.ribbon_view.folded))
+            .show(ui, |ui| {
+                let _s = crate::frame_cost::span("ui/ribbon");
+                panes::ribbon(ui, &mut *state, &pal, icons, panes::ribbon_labels(window_h));
+            });
+    }
     dock.settle(state);
     egui::Panel::bottom("status")
         .frame(egui::Frame::NONE)
@@ -158,7 +165,7 @@ pub(crate) fn shell_layout(
     let central = egui::Frame::central_panel(ui.style()).inner_margin(egui::Margin { left: 8, right: 8, top: 0, bottom: 4 });
     // #2384: the start page stands in for the dock while it is up. The
     // kit's page is its own central panel (#5961).
-    if super::home::is_open(state) {
+    if home_open {
         super::home::page(ui, state);
     } else {
         egui::CentralPanel::default().frame(central).show(ui, |ui| {
